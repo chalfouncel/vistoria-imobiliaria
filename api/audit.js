@@ -121,7 +121,7 @@ Use classificações: BOM ESTADO APARENTE, REGULAR/ATENÇÃO, AVARIA VISÍVEL ou
         try {
           resultadoLote = validarLote(await chamarGroq(groqApiKey, lote, promptLote, schema), lote.length);
         } catch (err) {
-          if (err.retryAfter) { res.setHeader('Retry-After', String(err.retryAfter)); return res.status(429).json({error:'Limite temporário da IA. Retome a análise em '+err.retryAfter+' s.'}); }
+          if (err.retryAfter) { res.setHeader('Retry-After', String(err.retryAfter)); return res.status(429).json({error:'Limite temporário da IA (' + err.retryAfter + ' s). Motivos: ' + errosLote.join(' | ')}); }
           errosLote.push('Groq: ' + err.message);
         }
       }
@@ -239,7 +239,7 @@ async function chamarGemini(geminiApiKey, photosDataUrls, prompt, schema) {
     parts.push({ inlineData: { mimeType: 'image/jpeg', data: b64 } });
   });
 
-  const targetModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"]; let lastStatus = 'resposta inválida'; for (const model of targetModels) { try { const generationConfig = { responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 8192 }; if (model.startsWith("gemini-2.5")) generationConfig.thinkingConfig = { thinkingBudget: 0 }; const payload = JSON.stringify({ contents: [{ parts }], generationConfig }); const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload }); lastStatus = model + " HTTP " + response.status; if ([401, 403].includes(response.status)) break; if (response.status === 429) continue;
+  const targetModels = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"]; let lastStatus = 'resposta inválida'; for (const model of targetModels) { try { const generationConfig = { responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 8192 }; if (model.startsWith("gemini-2.5")) generationConfig.thinkingConfig = { thinkingBudget: 0 }; const payload = JSON.stringify({ contents: [{ parts }], generationConfig }); const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload }); lastStatus = model + " HTTP " + response.status; if (!response.ok) { try { const errText = await response.text(); let errMsg = errText.slice(0, 120); try { const errJson = JSON.parse(errText); if (errJson?.error?.message) errMsg = errJson.error.message; } catch {} if (errMsg) lastStatus += " (" + errMsg + ")"; } catch {} if ([401, 403].includes(response.status)) break; continue; }
       const data = await response.json();
       if (response.ok && data.candidates?.[0]?.content?.parts?.[0]?.text) {
         return JSON.parse(data.candidates[0].content.parts[0].text);
