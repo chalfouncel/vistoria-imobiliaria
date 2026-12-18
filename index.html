@@ -1525,7 +1525,7 @@
     }
   }
 
-  let filaIa = Promise.resolve();
+  let iaAtivas = 0; const iaFilaEspera = []; function entrarSemaforoIa() { if (iaAtivas < 3) { iaAtivas++; return Promise.resolve(); } return new Promise(resolve => iaFilaEspera.push(resolve)); } function sairSemaforoIa() { if (iaFilaEspera.length > 0) iaFilaEspera.shift()(); else iaAtivas = Math.max(0, iaAtivas - 1); }
   let atividadeIa = '';
   function mostrarIa() {
     const ativos = selectedRooms.filter(nome => roomsData[nome] && !roomsData[nome].unavailable);
@@ -1540,7 +1540,7 @@
     if (data.aiAnalysis) return Promise.resolve(data.aiAnalysis);
     if (roomAiPromises[room]) return roomAiPromises[room];
     const atual = () => roomsData[room] === data && roomAiPromises[room] === tarefa && !data.unavailable;
-    const tarefa = filaIa.then(async () => {
+    const tarefa = (async () => { await entrarSemaforoIa(); try {
       if (!atual()) return;
       const fotos = data.photos.slice();
       const nota = data.note || '';
@@ -1565,10 +1565,10 @@
               await salvarRascunhoLocal();
               break;
             } catch (erro) {
-              if (!erro.espera || tentativa >= 2) throw erro;
-              atividadeIa = room + ' · aguardando ' + erro.espera + ' s pelo limite da IA.';
+              const espera = (erro.espera && erro.espera <= 90) ? erro.espera : (/failed to fetch/i.test(erro.message) ? 2 : 0); if (!espera || tentativa >= 2) throw erro;
+              atividadeIa = room + ' · aguardando ' + espera + ' s' + (erro.espera ? ' pelo limite da IA.' : ' para reconectar.');
               mostrarIa();
-              await new Promise(resolve => setTimeout(resolve,erro.espera*1000));
+              await new Promise(resolve => setTimeout(resolve,espera*1000));
             }
           }
         }
@@ -1588,13 +1588,13 @@
       data.aiAnalysis = final;
       await salvarRascunhoLocal();
       return final;
-    }).finally(() => {
+    } finally { sairSemaforoIa(); } })().finally(() => {
       if (roomAiPromises[room] === tarefa) delete roomAiPromises[room];
       atividadeIa = '';
       mostrarIa();
     });
     roomAiPromises[room] = tarefa;
-    filaIa = tarefa.catch(() => {});
+    
     return tarefa;
   }
   function dispararAnaliseBackground(room) {
@@ -2248,7 +2248,7 @@
       if (aiText) aiText.innerText = 'Iniciando análise com IA (0%)...';
 
       var fila = selectedRooms.slice();
-      var CONCORRENCIA_MAX = 1;
+      var CONCORRENCIA_MAX = 3;
 
       async function processarFila() {
         while (fila.length > 0) {
