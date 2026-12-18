@@ -239,17 +239,17 @@ async function chamarGemini(geminiApiKey, photosDataUrls, prompt, schema) {
     parts.push({ inlineData: { mimeType: 'image/jpeg', data: b64 } });
   });
 
-  const targetModels = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite"]; let lastStatus = 'resposta inválida'; for (const model of targetModels) { try { const generationConfig = { responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 8192 }; if (model.startsWith("gemini-2.5")) generationConfig.thinkingConfig = { thinkingBudget: 0 }; const payload = JSON.stringify({ contents: [{ parts }], generationConfig }); const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload }); lastStatus = model + " HTTP " + response.status; if (!response.ok) { try { const errText = await response.text(); let errMsg = errText.slice(0, 120); try { const errJson = JSON.parse(errText); if (errJson?.error?.message) errMsg = errJson.error.message; } catch {} if (errMsg) lastStatus += " (" + errMsg + ")"; } catch {} if ([401, 403].includes(response.status)) break; continue; }
+  const targetModels = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash"]; const errosModelos = []; for (const model of targetModels) { try { const generationConfig = { responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 8192 }; if (model.startsWith("gemini-3")) generationConfig.thinkingConfig = { thinkingLevel: "MINIMAL" }; else if (model.startsWith("gemini-2.5")) generationConfig.thinkingConfig = { thinkingBudget: 0 }; const payload = JSON.stringify({ contents: [{ parts }], generationConfig }); const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload }); if (!response.ok) { let detalhe = model + " HTTP " + response.status; try { const errText = await response.text(); let errMsg = errText.slice(0, 120); try { const errJson = JSON.parse(errText); if (errJson?.error?.message) errMsg = errJson.error.message; } catch {} if (errMsg) detalhe += " (" + errMsg + ")"; } catch {} errosModelos.push(detalhe); if ([401, 403].includes(response.status)) break; continue; }
       const data = await response.json();
       if (response.ok && data.candidates?.[0]?.content?.parts?.[0]?.text) {
         return JSON.parse(data.candidates[0].content.parts[0].text);
       }
-    } catch (err) {
+    } catch (err) { errosModelos.push(model + ': ' + (err?.message || err));
       continue;
     }
   }
 
-  throw new Error('Falha na análise Gemini: ' + lastStatus);
+  throw new Error('Falha na análise Gemini: ' + (errosModelos.join(' | ') || 'resposta inválida'));
 }
 
 // ============================================================================
