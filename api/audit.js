@@ -121,7 +121,8 @@ Use classificações: BOM ESTADO APARENTE, REGULAR/ATENÇÃO, AVARIA VISÍVEL ou
         try {
           resultadoLote = validarLote(await chamarGroq(groqApiKey, lote, promptLote, schema), lote.length);
         } catch (err) {
-          errosLote.push('Groq: ' + err.message); if (err.retryAfter && err.retryAfter <= 90) { res.setHeader('Retry-After', String(err.retryAfter)); return res.status(429).json({ error: 'Limite temporário da IA. Retome a análise em ' + err.retryAfter + ' s. (' + errosLote.join(' | ') + ')' }); } if (err.retryAfter > 90) { return res.status(503).json({ error: 'Limite do Groq atingido. ' + errosLote.join(' | ') }); }
+          if (err.retryAfter) { res.setHeader('Retry-After', String(err.retryAfter)); return res.status(429).json({error:'Limite temporário da IA. Retome a análise em '+err.retryAfter+' s.'}); }
+          errosLote.push('Groq: ' + err.message);
         }
       }
 
@@ -204,7 +205,7 @@ async function chamarOpenRouter(apiKey, photosDataUrls, prompt, schema) {
       'X-Title': 'Vistoria Imobiliária'
     },
     body: JSON.stringify({
-      model: "openai/gpt-4o-mini", response_format: { type: "json_object" },
+      model: "openai/gpt-4o-mini",
       messages: [{ role: "user", content }],
       temperature: 0.3
     })
@@ -238,50 +239,68 @@ async function chamarGemini(geminiApiKey, photosDataUrls, prompt, schema) {
     parts.push({ inlineData: { mimeType: 'image/jpeg', data: b64 } });
   });
 
-  const targetModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"];
-  const erros = [];
+  const payload = JSON.stringify({
+    contents: [{ parts }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseJsonSchema: schema,
+      maxOutputTokens: 3600
+    }
+  });
 
-  for (const model of targetModels) {
-    try {
-      const generationConfig = {
-        responseMimeType: "application/json",
-        responseSchema: schema,
-        maxOutputTokens: 8192,
-        temperature: 0.2
-      };
-      if (model.startsWith("gemini-2.5")) {
-        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  // Busca modelos disponíveis
+  let targetModels = [];
+  try {
+    const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${geminiApiKey}`);
+    if (listRes.ok) {
+      const listData = await listRes.json();
+      if (Array.isArray(listData.models)) {
+        targetModels = listData.models
+          .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
+          .map(m => m.name.replace(/^models\//, ''));
       }
+    }
+  } catch (_) {}
 
-      const payload = JSON.stringify({
-        contents: [{ parts }],
-        generationConfig
-      });
+  // Fallback fixo de modelos
+  if (!targetModels.length) {
+    targetModels = [
+      "gemini-2.0-flash",
+      "gemini-2.0-flash-lite",
+      "gemini-1.5-flash",
+      "gemini-1.5-flash-8b",
+      "gemini-1.5-pro"
+    ];
+  }
+
+  // Ordena: flash primeiro
+  targetModels.sort((a, b) => {
+    const af = a.includes('flash') ? 1 : 0;
+    const bf = b.includes('flash') ? 1 : 0;
+    return bf - af;
+  });
+
+  let lastStatus = 'resposta inválida';
+  for (const model of targetModels.filter(m => /^gemini-/.test(m) && !/image|audio|tts|live|robotics/i.test(m)).slice(0, 3)) {
+    try {
       const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payload
       });
 
-      if (!response.ok) {
-        erros.push(model + ' HTTP ' + response.status);
-        if ([401, 403].includes(response.status)) break;
-        continue;
-      }
-
+      lastStatus = model + " HTTP " + response.status;
+      if ([401, 403, 429].includes(response.status)) break;
       const data = await response.json();
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (text) {
-        return JSON.parse(text);
+      if (response.ok && data.candidates?.[0]?.content?.parts?.[0]?.text) {
+        return JSON.parse(data.candidates[0].content.parts[0].text);
       }
-      erros.push(model + ' resposta vazia/inválida');
     } catch (err) {
-      erros.push(model + ' ' + err.message);
       continue;
     }
   }
 
-  throw new Error('Falha na análise Gemini: ' + (erros.length ? erros.join('; ') : 'resposta inválida'));
+  throw new Error('Falha na análise Gemini: ' + lastStatus);
 }
 
 // ============================================================================
