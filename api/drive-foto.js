@@ -150,12 +150,10 @@ export default async function handler(req, res) {
         );
 
         if (!destination.ok) {
-          const folderStatus = destination.status === 404 ? 404 : 403;
-          const extra = destination.status === 404 ? ' Compartilhe a pasta como Editor com a conta Google do token OAuth e confirme que o token usa o escopo "drive" (não "drive.file").' : '';
-          return res.status(folderStatus).json({
-            error: 'A conta Google da integração não conseguiu abrir a pasta do contrato (Drive HTTP ' + destination.status + ').' + extra,
-            folderError: true
-          });
+          throw Error(
+            'A conta Google da integração não conseguiu abrir a pasta do contrato ' +
+            '(Drive HTTP ' + destination.status + ').'
+          );
         }
 
         const info = await destination.json();
@@ -164,10 +162,9 @@ export default async function handler(req, res) {
           info.mimeType !== 'application/vnd.google-apps.folder' ||
           !info.capabilities?.canAddChildren
         ) {
-          return res.status(403).json({
-            error: 'A conta Google da integração precisa ter permissão de Editor para adicionar arquivos à pasta do contrato.',
-            folderError: true
-          });
+          throw Error(
+            'A conta Google da integração precisa ter permissão para adicionar arquivos à pasta do contrato.'
+          );
         }
 
         const existing = await fetch(
