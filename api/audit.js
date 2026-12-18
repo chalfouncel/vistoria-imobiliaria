@@ -239,58 +239,7 @@ async function chamarGemini(geminiApiKey, photosDataUrls, prompt, schema) {
     parts.push({ inlineData: { mimeType: 'image/jpeg', data: b64 } });
   });
 
-  const payload = JSON.stringify({
-    contents: [{ parts }],
-    generationConfig: {
-      responseMimeType: "application/json",
-      responseJsonSchema: schema,
-      maxOutputTokens: 3600
-    }
-  });
-
-  // Busca modelos disponíveis
-  let targetModels = [];
-  try {
-    const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${geminiApiKey}`);
-    if (listRes.ok) {
-      const listData = await listRes.json();
-      if (Array.isArray(listData.models)) {
-        targetModels = listData.models
-          .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
-          .map(m => m.name.replace(/^models\//, ''));
-      }
-    }
-  } catch (_) {}
-
-  // Fallback fixo de modelos
-  if (!targetModels.length) {
-    targetModels = [
-      "gemini-2.0-flash",
-      "gemini-2.0-flash-lite",
-      "gemini-1.5-flash",
-      "gemini-1.5-flash-8b",
-      "gemini-1.5-pro"
-    ];
-  }
-
-  // Ordena: flash primeiro
-  targetModels.sort((a, b) => {
-    const af = a.includes('flash') ? 1 : 0;
-    const bf = b.includes('flash') ? 1 : 0;
-    return bf - af;
-  });
-
-  let lastStatus = 'resposta inválida';
-  for (const model of targetModels.filter(m => /^gemini-/.test(m) && !/image|audio|tts|live|robotics/i.test(m)).slice(0, 3)) {
-    try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload
-      });
-
-      lastStatus = model + " HTTP " + response.status;
-      if ([401, 403, 429].includes(response.status)) break;
+  const targetModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"]; let lastStatus = 'resposta inválida'; for (const model of targetModels) { try { const generationConfig = { responseMimeType: "application/json", responseSchema: schema, maxOutputTokens: 8192 }; if (model.startsWith("gemini-2.5")) generationConfig.thinkingConfig = { thinkingBudget: 0 }; const payload = JSON.stringify({ contents: [{ parts }], generationConfig }); const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload }); lastStatus = model + " HTTP " + response.status; if ([401, 403].includes(response.status)) break; if (response.status === 429) continue;
       const data = await response.json();
       if (response.ok && data.candidates?.[0]?.content?.parts?.[0]?.text) {
         return JSON.parse(data.candidates[0].content.parts[0].text);
