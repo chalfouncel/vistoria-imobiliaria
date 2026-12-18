@@ -575,11 +575,7 @@
       </button>
 
       <details id="containerLinkHD"><summary>Pasta das fotos no Google Drive</summary>
-        <input type="url" id="linkFotosHD" aria-label="Pasta do contrato no Google Drive" placeholder="Cole o link da pasta do contrato" oninput="atualizarContagemDrive()">
-        <div style="display:flex;gap:6px;margin-top:6px;">
-          <button type="button" class="btn" onclick="atualizarPastaFilaEReenviar()">Reenviar fila nesta pasta</button>
-          <button type="button" class="btn" onclick="limparFilaDrive()">Limpar fila</button>
-        </div>
+        <input type="url" id="linkFotosHD" aria-label="Pasta do contrato no Google Drive" placeholder="Cole o link da pasta do contrato">
       </details>
       <div class="contagem-drive"></div><div class="contagem-ia"></div><small id="photoDestination" role="status" aria-live="polite"></small>
       <label for="cameraInput" class="btn btn-gallery" style="margin-top: 6px;">
@@ -690,7 +686,7 @@
 
   var driveOwner;
   async function checkUserSubscription(user) {
-    driveOwner = user?.email?.toLowerCase() === 'chalfouncorretor@gmail.com' ? user.id : null;
+    driveOwner = null;
     document.getElementById('containerLinkHD').hidden = !driveOwner;
     setTimeout(atualizarContagemDrive, 0);
     if (driveOwner) setTimeout(drainPhotoQueue, 0);
@@ -1569,13 +1565,10 @@
               await salvarRascunhoLocal();
               break;
             } catch (erro) {
-              if (!erro.espera || erro.espera > 90 || tentativa >= 2) throw erro;
-              for (let s = erro.espera; s > 0; s--) {
-                if (!atual()) return;
-                atividadeIa = room + ' · aguardando ' + s + ' s pelo limite da IA.';
-                mostrarIa();
-                await new Promise(resolve => setTimeout(resolve,1000));
-              }
+              if (!erro.espera || tentativa >= 2) throw erro;
+              atividadeIa = room + ' · aguardando ' + erro.espera + ' s pelo limite da IA.';
+              mostrarIa();
+              await new Promise(resolve => setTimeout(resolve,erro.espera*1000));
             }
           }
         }
@@ -1941,43 +1934,12 @@
     },body:JSON.stringify(payload)});
     const data = await res.json().catch(()=>({}));
     if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) {
-      const routeMissing = !data.error && ([404,405].includes(res.status) || res.ok);
-      const err = Error(data.error || (routeMissing
+      const routeMissing = [404,405].includes(res.status) || res.ok;
+      throw Error(data.error || (routeMissing
         ? 'A rota /api/drive-foto não está disponível nesta publicação. Confira api/drive-foto.js.'
         : 'Falha no envio (' + res.status + ').'));
-      err.status = res.status;
-      err.folderError = Boolean(data.folderError);
-      throw err;
     }
     return data;
-  }
-  async function atualizarPastaFilaEReenviar() {
-    const owner = driveOwner, folder = contractFolder();
-    if (!owner) return driveStatus('Entre na conta para reenviar a fila.');
-    if (!folder) return driveStatus('Informe um link válido da pasta do contrato antes de reenviar.');
-    const keys = await queueAction('readonly', s => s.index('owner').getAllKeys(owner));
-    if (!keys.length) return driveStatus('Não há arquivos pendentes na fila do Drive.');
-    for (const key of keys) {
-      const item = await queueAction('readonly', s => s.get(key));
-      if (!item) continue;
-      item.folder = folder;
-      delete item.upload;
-      await queueAction('readwrite', s => s.put(item));
-    }
-    atualizarContagemDrive();
-    driveStatus('Pasta atualizada para ' + keys.length + ' arquivo(s). Reenviando fila...');
-    await drainPhotoQueue();
-  }
-  async function limparFilaDrive() {
-    const owner = driveOwner;
-    if (!owner) return;
-    if (!confirm('Remover todos os arquivos pendentes da fila de envio do Google Drive?')) return;
-    const keys = await queueAction('readonly', s => s.index('owner').getAllKeys(owner));
-    for (const key of keys) {
-      await queueAction('readwrite', s => s.delete(key));
-    }
-    atualizarContagemDrive();
-    driveStatus('Fila do Drive limpa (' + keys.length + ' item(ns) removido(s)).');
   }
   let sending = false;
   async function drainPhotoQueue() {
@@ -2011,11 +1973,6 @@
         } catch (err) {
           remaining++;
           if (!firstError) firstError = item.name + ' — ' + err.message;
-          const msg = String(err?.message || '');
-          if (err?.folderError || [401,403,404].includes(err?.status) || /invalid_grant|invalid_client|HTTP 404|HTTP 403/i.test(msg)) {
-            remaining = jobs.length - sent;
-            break;
-          }
         }
       }
       if (remaining) driveStatus(sent + ' enviado(s), ' + remaining + ' com erro. ' + firstError);
@@ -2238,10 +2195,7 @@
     if (!response.ok) {
       var errData = await response.json().catch(function(){ return {}; });
       const erro = new Error(errData.error || ('Erro no servidor HTTP ' + response.status));
-      if (response.status === 429) {
-        const retryAfter = Number(response.headers.get('Retry-After'));
-        if (Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 90) erro.espera = Math.ceil(retryAfter);
-      }
+      if (response.status === 429) erro.espera = Math.max(1,Math.ceil(Number(response.headers.get('Retry-After')) || 60));
       throw erro;
     }
 
